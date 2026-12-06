@@ -112,7 +112,7 @@ fun SettingsScreen(
 
         Text("Backup", style = MaterialTheme.typography.titleMedium)
         Text(
-            "Your library lives only on this phone. A backup is a plain JSON file that you save wherever you want. Nothing is uploaded anywhere.",
+            "Your library lives only on this phone. A backup is a plain JSON file that you save wherever you want. Nothing is uploaded anywhere. Poster images are not included in the file.",
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Button(

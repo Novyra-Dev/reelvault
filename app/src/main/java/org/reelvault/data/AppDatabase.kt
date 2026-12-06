@@ -4,8 +4,10 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [Title::class], version = 1, exportSchema = false)
+@Database(entities = [Title::class, WatchLog::class], version = 2, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun titleDao(): TitleDao
 
@@ -13,13 +15,30 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile
         private var instance: AppDatabase? = null
 
+        // Keeps everything you already saved and adds the new columns and the history table.
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE titles ADD COLUMN seasonEpisodes TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE titles ADD COLUMN posterPath TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE titles ADD COLUMN timesWatched INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE titles SET timesWatched = 1 WHERE status = 'COMPLETED'")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS watch_log (" +
+                        "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "titleId INTEGER NOT NULL, " +
+                        "watchedAt INTEGER NOT NULL, " +
+                        "label TEXT NOT NULL)"
+                )
+            }
+        }
+
         fun get(context: Context): AppDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
                     "reelvault.db"
-                ).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2).build().also { instance = it }
             }
     }
 }

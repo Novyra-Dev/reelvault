@@ -27,6 +27,10 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import org.reelvault.data.progressText
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -71,14 +75,18 @@ fun ReelvaultApp() {
     var openId by rememberSaveable { mutableStateOf<Long?>(null) }
     var page by rememberSaveable { mutableStateOf("LIBRARY") }
     val existing = titles.find { it.id == openId }
+    val logs by remember(openId) { vm.logsFor(openId ?: -1L) }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
 
     BackHandler(enabled = openId != null) { openId = null }
 
     if (openId != null && (openId == 0L || existing != null)) {
         EditorScreen(
             existing = existing,
+            logs = logs,
             onSave = { vm.save(it); openId = null },
             onDelete = { vm.delete(it); openId = null },
+            onRewatch = { vm.rewatch(it); openId = null },
             onBack = { openId = null }
         )
     } else {
@@ -265,6 +273,13 @@ private fun TitleCard(t: Title, onOpen: () -> Unit, onQuick: () -> Unit) {
             modifier = Modifier.padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (t.posterPath.isNotEmpty()) {
+                PosterImage(
+                    t.posterPath,
+                    Modifier.width(64.dp).height(96.dp).clip(RoundedCornerShape(8.dp))
+                )
+                Spacer(Modifier.width(12.dp))
+            }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     t.name,
@@ -273,14 +288,14 @@ private fun TitleCard(t: Title, onOpen: () -> Unit, onQuick: () -> Unit) {
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    "${typeLabel(t.type)} \u00B7 ${statusLabel(t.status)}",
+                    "${typeLabel(t.type)} \u00B7 ${statusLabel(t.status)}" +
+                        (if (t.timesWatched > 1) " \u00B7 seen ${t.timesWatched} times" else ""),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (!isMovie) {
                     Text(
-                        if (t.totalEpisodes > 0) "Episode ${t.watchedEpisodes} of ${t.totalEpisodes}"
-                        else "Episode ${t.watchedEpisodes}",
+                        progressText(t),
                         style = MaterialTheme.typography.bodyMedium
                     )
                     if (t.totalEpisodes > 0) {
