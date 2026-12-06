@@ -1,0 +1,324 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package org.reelvault.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import org.reelvault.MainViewModel
+import org.reelvault.data.STATUS_COMPLETED
+import org.reelvault.data.STATUS_DROPPED
+import org.reelvault.data.STATUS_PLAN
+import org.reelvault.data.STATUS_WATCHING
+import org.reelvault.data.TYPE_MOVIE
+import org.reelvault.data.Title
+import org.reelvault.data.statusLabel
+import org.reelvault.data.typeLabel
+
+@Composable
+fun ReelvaultApp() {
+    val vm: MainViewModel = viewModel()
+    val titles by vm.titles.collectAsStateWithLifecycle()
+
+    // null = no editor, 0 = adding a new title, other = editing that title id
+    var openId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var page by rememberSaveable { mutableStateOf("LIBRARY") }
+    val existing = titles.find { it.id == openId }
+
+    BackHandler(enabled = openId != null) { openId = null }
+
+    if (openId != null && (openId == 0L || existing != null)) {
+        EditorScreen(
+            existing = existing,
+            onSave = { vm.save(it); openId = null },
+            onDelete = { vm.delete(it); openId = null },
+            onBack = { openId = null }
+        )
+    } else {
+        Scaffold(
+            bottomBar = {
+                NavigationBar {
+                    NavigationBarItem(
+                        selected = page == "LIBRARY",
+                        onClick = { page = "LIBRARY" },
+                        icon = { Icon(Icons.Default.Home, contentDescription = null) },
+                        label = { Text("Library") }
+                    )
+                    NavigationBarItem(
+                        selected = page == "STATS",
+                        onClick = { page = "STATS" },
+                        icon = { Icon(Icons.Default.Star, contentDescription = null) },
+                        label = { Text("Stats") }
+                    )
+                    NavigationBarItem(
+                        selected = page == "SETTINGS",
+                        onClick = { page = "SETTINGS" },
+                        icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                        label = { Text("Settings") }
+                    )
+                }
+            }
+        ) { pad ->
+            Box(modifier = Modifier.padding(pad).fillMaxSize()) {
+                when (page) {
+                    "STATS" -> StatsScreen(titles)
+                    "SETTINGS" -> SettingsScreen(
+                        onExport = { vm.exportJson() },
+                        onImport = { vm.importJson(it) },
+                        onDeleteAll = { vm.deleteAll() }
+                    )
+                    else -> HomeScreen(
+                        titles = titles,
+                        onOpen = { openId = it },
+                        onAdd = { openId = 0L },
+                        onQuick = { vm.quickWatch(it) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val FILTERS = listOf(
+    "ALL" to "All",
+    STATUS_WATCHING to "Watching",
+    STATUS_COMPLETED to "Completed",
+    STATUS_PLAN to "Plan",
+    STATUS_DROPPED to "Dropped"
+)
+
+private val SORTS = listOf(
+    "RECENT" to "Recently watched",
+    "RATING" to "Top rated",
+    "NAME" to "A\u2013Z",
+    "ADDED" to "Newest added"
+)
+
+@Composable
+fun HomeScreen(
+    titles: List<Title>,
+    onOpen: (Long) -> Unit,
+    onAdd: () -> Unit,
+    onQuick: (Title) -> Unit
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf("ALL") }
+
+    var sort by rememberSaveable { mutableStateOf("RECENT") }
+    val shown = remember(titles, query, filter, sort) {
+        val comparator: Comparator<Title> = when (sort) {
+            "RATING" -> compareByDescending<Title> { it.rating }.thenByDescending { it.lastWatchedAt }
+            "NAME" -> compareBy<Title> { it.name.lowercase() }
+            "ADDED" -> compareByDescending<Title> { it.addedAt }
+            else -> compareByDescending<Title> { it.lastWatchedAt }.thenByDescending { it.addedAt }
+        }
+        titles
+            .filter { (filter == "ALL" || it.status == filter) && it.name.contains(query.trim(), ignoreCase = true) }
+            .sortedWith(comparator)
+    }
+    val completed = titles.count { it.status == STATUS_COMPLETED }
+
+    Scaffold(
+        floatingActionButton = {
+            FloatingActionButton(onClick = onAdd) {
+                Icon(Icons.Default.Add, contentDescription = "Add title")
+            }
+        }
+    ) { pad ->
+        LazyColumn(
+            modifier = Modifier.padding(pad).fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Column {
+                    Text(
+                        "Reelvault",
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        "${titles.size} titles \u00B7 $completed completed \u00B7 stays on this phone",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            item {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("Search your titles") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    singleLine = true
+                )
+            }
+            item {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FILTERS.forEach { (key, label) ->
+                        FilterChip(
+                            selected = filter == key,
+                            onClick = { filter = key },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+            }
+            item {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Sort",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    SORTS.forEach { (key, label) ->
+                        FilterChip(
+                            selected = sort == key,
+                            onClick = { sort = key },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+            }
+            if (shown.isEmpty()) {
+                item {
+                    Text(
+                        if (titles.isEmpty()) "Nothing here yet. Tap + to add your first title."
+                        else "No titles match.",
+                        modifier = Modifier.padding(vertical = 32.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            items(shown, key = { it.id }) { t ->
+                TitleCard(t, onOpen = { onOpen(t.id) }, onQuick = { onQuick(t) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun TitleCard(t: Title, onOpen: () -> Unit, onQuick: () -> Unit) {
+    val isMovie = t.type == TYPE_MOVIE
+    Card(
+        onClick = onOpen,
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    t.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    "${typeLabel(t.type)} \u00B7 ${statusLabel(t.status)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (!isMovie) {
+                    Text(
+                        if (t.totalEpisodes > 0) "Episode ${t.watchedEpisodes} of ${t.totalEpisodes}"
+                        else "Episode ${t.watchedEpisodes}",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    if (t.totalEpisodes > 0) {
+                        LinearProgressIndicator(
+                            progress = { (t.watchedEpisodes.toFloat() / t.totalEpisodes).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (t.rating > 0) {
+                        Icon(
+                            Icons.Default.Star,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(" ${t.rating}/10", style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.width(12.dp))
+                    }
+                    if (t.lastWatchedAt > 0) {
+                        Text(
+                            "Watched ${formatDate(t.lastWatchedAt)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            if (t.status != STATUS_COMPLETED) {
+                Spacer(Modifier.width(12.dp))
+                FilledTonalIconButton(onClick = onQuick) {
+                    Icon(
+                        if (isMovie) Icons.Default.Check else Icons.Default.Add,
+                        contentDescription = if (isMovie) "Mark as watched" else "Watched one more episode"
+                    )
+                }
+            }
+        }
+    }
+}
