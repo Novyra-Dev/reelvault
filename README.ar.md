@@ -42,36 +42,34 @@
 
 > **تنبيه:** بما أن النسخ السحابي معطّل، فحذف التطبيق يحذف مكتبتك. استخدم **Settings > Export backup** بشكل دوري.
 
-## التثبيت
+## التنزيل
 
-يُبنى Reelvault كملف APK للتجربة بواسطة GitHub Actions.
+[![آخر إصدار](https://img.shields.io/github/v/release/Novyra-Dev/reelvault?label=latest%20APK&logo=android&color=3DDC84)](https://github.com/Novyra-Dev/reelvault/releases/latest)
 
-1. افتح تبويب [**Actions**](https://github.com/Novyra-Dev/reelvault/actions) في هذا المستودع
-2. افتح آخر عملية ناجحة باسم **Build debug APK**
-3. نزّل الملف **app-debug** (ملف مضغوط) وفك ضغطه
-4. ثبّت `app-debug.apk` على هاتفك (قد يطلب أندرويد السماح بالتثبيت من المتصفح أو مدير الملفات، وقد يظهر تحذير Play Protect لأن التطبيق ليس من متجر Play)
+- **إذا وُجد إصدار** (تظهر نسخة في الشارة أعلاه): نزّل [`reelvault.apk`](https://github.com/Novyra-Dev/reelvault/releases/latest/download/reelvault.apk) من [آخر إصدار](https://github.com/Novyra-Dev/reelvault/releases/latest) وافتحه.
+- **إذا لا يوجد إصدار بعد**: افتح تبويب [Actions](https://github.com/Novyra-Dev/reelvault/actions/workflows/build.yml) وافتح آخر عملية ناجحة ونزّل الملف `reelvault-apk` (ملف مضغوط فيه `reelvault.apk`) ثم فك ضغطه وثبّته.
 
-يتطلب **أندرويد 8.0 (API 26)** أو أحدث.
+قد يطلب أندرويد السماح بالتثبيت من المتصفح أو مدير الملفات. يتطلب **أندرويد 8.0 (API 26)** أو أحدث.
+
+**التحديث:** كل نسخة موقّعة بنفس المفتاح، لذلك تُثبَّت فوق القديمة كتحديث وتبقى بياناتك. لا تحذف التطبيق قبل التحديث. (النسخ المبنية قبل تثبيت المفتاح كانت بمفتاح مختلف: احذفها مرة واحدة بعد أخذ نسخة احتياطية، وبعدها تتحدّث عادي.)
 
 ## البناء من المصدر
 
-تحتاج إلى:
-
-- JDK 17
-- Android SDK مع منصة 34
-- Gradle 8.7 (ملف Gradle wrapper غير مضمّن في المستودع)
+تحتاج إلى JDK 17 وAndroid SDK مع منصة 34 وGradle 8.9 (لا يوجد Gradle wrapper في المستودع):
 
 ```bash
 git clone https://github.com/Novyra-Dev/reelvault.git
 cd reelvault
-gradle assembleDebug
+gradle :app:assembleRelease
 ```
 
-يُنشأ الملف في `app/build/outputs/apk/debug/app-debug.apk`.
+يُنشأ الملف في `app/build/outputs/apk/release/`.
+
+**التوقيع:** المفتاح الخاص ليس في المستودع. أضف أسرار المستودع `KEYSTORE_B64` و`KEYSTORE_PASSWORD` و`KEY_ALIAS` و`KEY_PASSWORD`، واستخدم نفس المفتاح دائماً. بدون الأسرار يُبنى التطبيق بمفتاح debug مؤقت ولا يُنشر Release.
 
 ### البناء من الهاتف فقط
 
-لا تحتاج حاسوباً. ارفع المشروع إلى GitHub (مثلاً من Termux) ودع ملف [`.github/workflows/build.yml`](.github/workflows/build.yml) يبني الـ APK لك.
+لا تحتاج حاسوباً. ارفع المشروع إلى GitHub (مثلاً من Termux) ودع ملف [`.github/workflows/build.yml`](.github/workflows/build.yml) يبني الـ APK الموقّع وينشره في صفحة Releases تلقائياً.
 
 ## التقنيات
 
@@ -86,7 +84,6 @@ gradle assembleDebug
 
 ## القيود الحالية
 
-- نسخ تجريبية (debug) فقط حالياً
 - لا مزامنة سحابية، وهذا مقصود
 - صور البوسترات لا تدخل في النسخة الاحتياطية
 - الواجهة بالإنجليزية فقط

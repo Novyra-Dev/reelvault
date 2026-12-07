@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Changed
+- Signed release APK published to GitHub Releases with a fixed key; builds install over old ones.
+
 ### Added
 - README (English and Arabic), license, privacy policy, contributing guide, code of conduct, security policy, issue and pull request templates
 

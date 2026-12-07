@@ -23,7 +23,7 @@ See [Build from source](README.md#build-from-source) in the README. A GitHub Act
 
 1. Fork the repository and create a branch from `main`
 2. Make a focused change (one idea per pull request)
-3. Make sure `gradle assembleDebug` succeeds
+3. Make sure `gradle :app:assembleRelease` succeeds
 4. Update [CHANGELOG.md](CHANGELOG.md) under **Unreleased**
 5. Open a pull request using the template
 

@@ -42,38 +42,24 @@ Read the full [privacy policy](PRIVACY.md).
 
 > **Heads up:** because cloud backup is off, uninstalling the app deletes your library. Use **Settings > Export backup** regularly.
 
-## Install
+## Download
 
-Reelvault is built as a debug APK by GitHub Actions.
+[![Latest release](https://img.shields.io/github/v/release/Novyra-Dev/reelvault?label=latest%20APK&logo=android&color=3DDC84)](https://github.com/Novyra-Dev/reelvault/releases/latest)
 
-1. Open the [**Actions** tab](https://github.com/Novyra-Dev/reelvault/actions) of this repository
-2. Open the latest successful **Build debug APK** run
-3. Download the **app-debug** artifact (a zip file) and unzip it
-4. Install `app-debug.apk` on your phone (Android may ask you to allow installs from your browser or file manager, and Play Protect may show a warning because the APK is not from the Play Store)
+- **If a release exists** (the badge above shows a version): download [`reelvault.apk`](https://github.com/Novyra-Dev/reelvault/releases/latest/download/reelvault.apk) from the [latest release](https://github.com/Novyra-Dev/reelvault/releases/latest) and open it.
+- **If there is no release yet**: open the [Actions](https://github.com/Novyra-Dev/reelvault/actions/workflows/build.yml) tab, open the latest successful run, and download the `reelvault-apk` artifact (a zip that contains `reelvault.apk`). Unzip it and open the APK.
 
-Requires **Android 8.0 (API 26)** or newer.
+Requires **Android 8.0 (API 26)** or newer. Android may ask you to allow installing from your browser or file manager.
+
+**Updating:** every build is signed with the same key, so a new APK installs over the old one as an update. Your data stays. Do not uninstall first. (An APK built before the key was fixed was signed with a different key. Remove that one once, then future updates install normally.)
 
 ## Build from source
 
-You need:
+Push to GitHub. The workflow in `.github/workflows/build.yml` installs JDK 17 and Gradle 8.9, runs the checks, builds a signed APK, uploads it as the `reelvault-apk` artifact and publishes it to the GitHub Release `v<versionName>`.
 
-- JDK 17
-- Android SDK with platform 34
-- Gradle 8.7 (the Gradle wrapper is not committed to this repository)
+To build locally you need JDK 17, the Android SDK (platform 34) and Gradle 8.9 (there is no Gradle wrapper in the repo): `gradle :app:assembleRelease`. The APK is created in `app/build/outputs/apk/release/`.
 
-```bash
-git clone https://github.com/Novyra-Dev/reelvault.git
-cd reelvault
-gradle assembleDebug
-```
-
-The APK is created at `app/build/outputs/apk/debug/app-debug.apk`.
-
-Want a Gradle wrapper? Run `gradle wrapper --gradle-version 8.7` once and commit the result.
-
-### Building from a phone only
-
-You do not need a computer. Push the project to GitHub (for example from Termux) and let the workflow in [`.github/workflows/build.yml`](.github/workflows/build.yml) build the APK. The workflow installs JDK 17 and Gradle 8.7 and uploads the APK as an artifact.
+**Signing:** the private key is not in the repository. Add these repository secrets (Settings > Secrets and variables > Actions): `KEYSTORE_B64` (the keystore as base64), `KEYSTORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD`. Use the same key in every build and never change it once people have installed the app. Without the secrets the build still works, but it is signed with a temporary debug key and no release is published.
 
 ## Tech stack
 
@@ -83,7 +69,7 @@ You do not need a computer. Push the project to GitHub (for example from Termux)
 | UI | Jetpack Compose (BOM 2024.06.00) with Material 3 |
 | Database | Room 2.6.1 (with KSP) |
 | State | `AndroidViewModel` + Kotlin Flow |
-| Build | Android Gradle Plugin 8.5.2, Gradle 8.7, JDK 17 |
+| Build | Android Gradle Plugin 8.5.2, Gradle 8.9, JDK 17 |
 | Min / target SDK | 26 / 34 |
 | Package | `org.reelvault` |
 
@@ -95,7 +81,7 @@ There is no dependency injection framework, no network library and no image-load
 reelvault/
 ├── .github/
 │   ├── ISSUE_TEMPLATE/          bug report and feature request forms
-│   ├── workflows/build.yml      CI: builds the debug APK
+│   ├── workflows/build.yml      CI: builds a signed APK and publishes the GitHub Release
 │   └── PULL_REQUEST_TEMPLATE.md
 ├── app/src/main/
 │   ├── AndroidManifest.xml
@@ -117,6 +103,7 @@ reelvault/
 │   │       ├── Dates.kt
 │   │       └── Theme.kt
 │   └── res/                     theme, launcher icon
+├── secrets      fixed signing key (updates install over old versions)
 ├── build.gradle.kts, settings.gradle.kts, gradle.properties
 └── CHANGELOG.md, CONTRIBUTING.md, CODE_OF_CONDUCT.md, LICENSE, PRIVACY.md, SECURITY.md
 ```
@@ -178,7 +165,6 @@ Import only adds titles that are not already in your library (same name and type
 
 ## Known limitations
 
-- Debug builds only for now (no signed release builds yet)
 - No cloud sync, by design
 - Poster images are not included in backups
 - English interface only
@@ -193,7 +179,7 @@ Import only adds titles that are not already in your library (same name and type
 - [ ] Optional metadata lookup from an online API (off by default, you bring your own API key)
 - [ ] App lock (fingerprint or PIN)
 - [ ] Tags and streaming platforms with filters
-- [ ] Signed release builds and GitHub Releases
+- [x] Signed release builds and GitHub Releases
 
 ## Contributing
 
