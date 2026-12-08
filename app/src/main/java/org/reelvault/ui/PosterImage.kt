@@ -1,6 +1,7 @@
 package org.reelvault.ui
 
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -19,13 +20,27 @@ import androidx.compose.ui.layout.ContentScale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+// Decoded posters kept in memory (about 1/8 of the app's heap), so scrolling does not decode them again.
+private val posterCache: LruCache<String, ImageBitmap> by lazy {
+    val maxKb = (Runtime.getRuntime().maxMemory() / 1024 / 8).toInt()
+    object : LruCache<String, ImageBitmap>(maxKb) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            (value.width * value.height * 4 / 1024).coerceAtLeast(1)
+    }
+}
+
 @Composable
 fun PosterImage(path: String, modifier: Modifier) {
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, path) {
+    val bitmap by produceState<ImageBitmap?>(
+        initialValue = if (path.isEmpty()) null else posterCache[path],
+        path
+    ) {
         value = if (path.isEmpty()) {
             null
         } else {
-            withContext(Dispatchers.IO) { BitmapFactory.decodeFile(path)?.asImageBitmap() }
+            posterCache[path] ?: withContext(Dispatchers.IO) {
+                BitmapFactory.decodeFile(path)?.asImageBitmap()
+            }?.also { posterCache.put(path, it) }
         }
     }
     val bmp = bitmap

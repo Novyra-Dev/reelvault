@@ -28,6 +28,12 @@ interface TitleDao {
     @Delete
     suspend fun delete(title: Title)
 
+    @Query("SELECT COALESCE(MAX(sortOrder), 0) FROM titles")
+    suspend fun maxSortOrder(): Long
+
+    @Query("SELECT * FROM watch_log WHERE titleId = :titleId")
+    suspend fun getLogsFor(titleId: Long): List<WatchLog>
+
     @Query("SELECT * FROM watch_log WHERE titleId = :titleId ORDER BY watchedAt DESC, id DESC")
     fun observeLogs(titleId: Long): Flow<List<WatchLog>>
 

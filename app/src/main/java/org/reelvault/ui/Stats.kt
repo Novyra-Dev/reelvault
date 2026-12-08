@@ -14,6 +14,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -27,18 +28,49 @@ import org.reelvault.data.TYPE_MOVIE
 import org.reelvault.data.TYPE_SERIES
 import org.reelvault.data.Title
 
-@Composable
-fun StatsScreen(titles: List<Title>) {
-    val now = System.currentTimeMillis()
+// All the numbers the Stats screen shows, worked out in one pass over the library.
+private class Summary(
+    val titles: Int,
+    val completed: Int,
+    val watching: Int,
+    val plan: Int,
+    val dropped: Int,
+    val episodes: Int,
+    val movies: Int,
+    val last30: Int,
+    val avg: String,
+    val counts: List<Int>,
+    val maxCount: Int,
+    val top: List<Title>
+) {
+    val rated: Int get() = counts.sum()
+}
+
+private fun summarize(titles: List<Title>, now: Long): Summary {
     val monthAgo = now - 30L * 24 * 60 * 60 * 1000
     val rated = titles.filter { it.rating > 0 }
-    val avg = if (rated.isEmpty()) "-" else String.format(Locale.ENGLISH, "%.1f", rated.map { it.rating }.average())
-    val episodes = titles.filter { it.type == TYPE_SERIES }.sumOf { it.watchedEpisodes }
-    val movies = titles.count { it.type == TYPE_MOVIE && it.status == STATUS_COMPLETED }
-    val last30 = titles.count { it.lastWatchedAt >= monthAgo }
-    val counts = (1..10).map { r -> rated.count { it.rating == r } }
-    val maxCount = maxOf(1, counts.max())
-    val top = rated.sortedByDescending { it.rating }.take(5)
+    val byRating = rated.groupingBy { it.rating }.eachCount()
+    val counts = (1..10).map { byRating[it] ?: 0 }
+    val byStatus = titles.groupingBy { it.status }.eachCount()
+    return Summary(
+        titles = titles.size,
+        completed = byStatus[STATUS_COMPLETED] ?: 0,
+        watching = byStatus[STATUS_WATCHING] ?: 0,
+        plan = byStatus[STATUS_PLAN] ?: 0,
+        dropped = byStatus[STATUS_DROPPED] ?: 0,
+        episodes = titles.filter { it.type == TYPE_SERIES }.sumOf { it.watchedEpisodes },
+        movies = titles.count { it.type == TYPE_MOVIE && it.status == STATUS_COMPLETED },
+        last30 = titles.count { it.lastWatchedAt >= monthAgo },
+        avg = if (rated.isEmpty()) "-" else String.format(Locale.ENGLISH, "%.1f", rated.map { it.rating }.average()),
+        counts = counts,
+        maxCount = maxOf(1, counts.maxOrNull() ?: 0),
+        top = rated.sortedByDescending { it.rating }.take(5)
+    )
+}
+
+@Composable
+fun StatsScreen(titles: List<Title>) {
+    val s = remember(titles) { summarize(titles, System.currentTimeMillis()) }
 
     Column(
         modifier = Modifier
@@ -54,35 +86,36 @@ fun StatsScreen(titles: List<Title>) {
             color = MaterialTheme.colorScheme.primary
         )
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatCard("Titles", "${titles.size}", Modifier.weight(1f))
-            StatCard("Completed", "${titles.count { it.status == STATUS_COMPLETED }}", Modifier.weight(1f))
+            StatCard("Titles", "${s.titles}", Modifier.weight(1f))
+            StatCard("Completed", "${s.completed}", Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatCard("Episodes watched", "$episodes", Modifier.weight(1f))
-            StatCard("Movies watched", "$movies", Modifier.weight(1f))
+            StatCard("Episodes watched", "${s.episodes}", Modifier.weight(1f))
+            StatCard("Movies watched", "${s.movies}", Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatCard("Average rating", avg, Modifier.weight(1f))
-            StatCard("Active, last 30 days", "$last30", Modifier.weight(1f))
+            StatCard("Average rating", s.avg, Modifier.weight(1f))
+            StatCard("Active, last 30 days", "${s.last30}", Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatCard("Watching", "${titles.count { it.status == STATUS_WATCHING }}", Modifier.weight(1f))
-            StatCard("Plan / Dropped", "${titles.count { it.status == STATUS_PLAN }} / ${titles.count { it.status == STATUS_DROPPED }}", Modifier.weight(1f))
+            StatCard("Watching", "${s.watching}", Modifier.weight(1f))
+            StatCard("Plan / Dropped", "${s.plan} / ${s.dropped}", Modifier.weight(1f))
         }
 
         Text("Your ratings", style = MaterialTheme.typography.titleMedium)
-        if (rated.isEmpty()) {
+        if (s.rated == 0) {
             Text("Rate a title to see this chart.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             for (r in 10 downTo 1) {
+                val count = s.counts[r - 1]
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("$r", modifier = Modifier.width(28.dp), style = MaterialTheme.typography.bodySmall)
                     LinearProgressIndicator(
-                        progress = { counts[r - 1].toFloat() / maxCount },
+                        progress = { count.toFloat() / s.maxCount },
                         modifier = Modifier.weight(1f)
                     )
                     Text(
-                        "${counts[r - 1]}",
+                        "$count",
                         modifier = Modifier.width(32.dp).padding(start = 8.dp),
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -90,9 +123,9 @@ fun StatsScreen(titles: List<Title>) {
             }
         }
 
-        if (top.isNotEmpty()) {
+        if (s.top.isNotEmpty()) {
             Text("Top rated", style = MaterialTheme.typography.titleMedium)
-            top.forEach { t ->
+            s.top.forEach { t ->
                 Text("${t.rating}/10  \u00B7  ${t.name}", style = MaterialTheme.typography.bodyMedium)
             }
         }

@@ -3,10 +3,15 @@ package org.reelvault
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -21,49 +26,103 @@ import org.reelvault.data.TYPE_MOVIE
 import org.reelvault.data.TYPE_SERIES
 import org.reelvault.data.Title
 import org.reelvault.data.WatchLog
+import org.reelvault.data.csvEscape
 import org.reelvault.data.deleteAllPosters
 import org.reelvault.data.deletePosterFile
+import org.reelvault.data.inCustomOrder
+import org.reelvault.data.moveTitle
 import org.reelvault.data.parseSeasons
 import org.reelvault.data.progressLabel
+import org.reelvault.data.statusLabel
+import org.reelvault.data.typeLabel
+
+// A title you just deleted. It can be restored until the undo window closes.
+data class PendingDelete(val title: Title, val logs: List<WatchLog>)
+
+private const val UNDO_WINDOW_MS = 6_000L
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
-    private val dao = AppDatabase.get(app).titleDao()
+    private val db = AppDatabase.get(app)
+    private val dao = db.titleDao()
 
     val titles: StateFlow<List<Title>> = dao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun logsFor(titleId: Long): Flow<List<WatchLog>> = dao.observeLogs(titleId)
 
+    private val _pendingDelete = MutableStateFlow<PendingDelete?>(null)
+    val pendingDelete: StateFlow<PendingDelete?> = _pendingDelete.asStateFlow()
+
+    // Waits for the undo window, then makes the delete final (removes the poster file).
+    private var purgeJob: Job? = null
+
     fun save(title: Title) {
         viewModelScope.launch {
-            val old = if (title.id != 0L) dao.getById(title.id) else null
-            val rowId = dao.upsert(title)
-            val id = if (title.id != 0L) title.id else rowId
-            if (old != null && old.posterPath.isNotEmpty() && old.posterPath != title.posterPath) {
-                deletePosterFile(old.posterPath)
-            }
-            val progressed = title.watchedEpisodes > (old?.watchedEpisodes ?: 0) ||
-                (title.status == STATUS_COMPLETED && old?.status != STATUS_COMPLETED)
-            if (progressed) {
-                val whenWatched = if (title.lastWatchedAt > 0) title.lastWatchedAt else System.currentTimeMillis()
-                dao.insertLog(WatchLog(titleId = id, watchedAt = whenWatched, label = progressLabel(title)))
+            db.withTransaction {
+                val old = if (title.id != 0L) dao.getById(title.id) else null
+                // New titles go to the bottom of the custom order; existing ones keep their place.
+                val sortOrder = old?.sortOrder
+                    ?: if (title.sortOrder > 0) title.sortOrder else dao.maxSortOrder() + 1
+                val rowId = dao.upsert(title.copy(sortOrder = sortOrder))
+                val id = if (title.id != 0L) title.id else rowId
+                if (old != null && old.posterPath.isNotEmpty() && old.posterPath != title.posterPath) {
+                    deletePosterFile(old.posterPath)
+                }
+                val progressed = title.watchedEpisodes > (old?.watchedEpisodes ?: 0) ||
+                    (title.status == STATUS_COMPLETED && old?.status != STATUS_COMPLETED)
+                if (progressed) {
+                    val at = if (title.lastWatchedAt > 0) title.lastWatchedAt else System.currentTimeMillis()
+                    logWatch(id, title, at)
+                }
             }
         }
     }
 
+    // Removes the title now, but keeps it so the user can undo for a few seconds.
     fun delete(title: Title) {
         viewModelScope.launch {
-            dao.deleteLogsFor(title.id)
-            dao.delete(title)
-            deletePosterFile(title.posterPath)
+            purgeJob?.cancel()
+            commitPendingDelete()
+            val logs = dao.getLogsFor(title.id)
+            db.withTransaction {
+                dao.deleteLogsFor(title.id)
+                dao.delete(title)
+            }
+            _pendingDelete.value = PendingDelete(title, logs)
+            purgeJob = viewModelScope.launch {
+                delay(UNDO_WINDOW_MS)
+                commitPendingDelete()
+            }
         }
+    }
+
+    fun undoDelete() {
+        val pending = _pendingDelete.value ?: return
+        purgeJob?.cancel()
+        _pendingDelete.value = null
+        viewModelScope.launch {
+            db.withTransaction {
+                dao.upsert(pending.title)
+                pending.logs.forEach { dao.insertLog(it.copy(id = 0)) }
+            }
+        }
+    }
+
+    private suspend fun commitPendingDelete() {
+        val pending = _pendingDelete.value ?: return
+        _pendingDelete.value = null
+        withContext(Dispatchers.IO) { deletePosterFile(pending.title.posterPath) }
     }
 
     fun deleteAll() {
         viewModelScope.launch {
-            dao.deleteAllLogs()
-            dao.deleteAll()
-            deleteAllPosters(getApplication())
+            purgeJob?.cancel()
+            _pendingDelete.value = null
+            db.withTransaction {
+                dao.deleteAllLogs()
+                dao.deleteAll()
+            }
+            withContext(Dispatchers.IO) { deleteAllPosters(getApplication()) }
         }
     }
 
@@ -88,9 +147,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 lastWatchedAt = now,
                 timesWatched = if (done && title.status != STATUS_COMPLETED) title.timesWatched + 1 else title.timesWatched
             )
-            dao.upsert(updated)
-            dao.insertLog(WatchLog(titleId = title.id, watchedAt = now, label = progressLabel(updated)))
+            db.withTransaction {
+                dao.upsert(updated)
+                logWatch(title.id, updated, now)
+            }
         }
+    }
+
+    // Moves a title one step up or down in the custom order.
+    fun moveInCustomOrder(title: Title, delta: Int) {
+        viewModelScope.launch {
+            val reordered = moveTitle(dao.getAll().inCustomOrder(), title.id, delta) ?: return@launch
+            db.withTransaction {
+                reordered.forEachIndexed { i, t ->
+                    val order = i + 1L
+                    if (t.sortOrder != order) dao.upsert(t.copy(sortOrder = order))
+                }
+            }
+        }
+    }
+
+    private suspend fun logWatch(titleId: Long, title: Title, at: Long) {
+        dao.insertLog(WatchLog(titleId = titleId, watchedAt = at, label = progressLabel(title)))
     }
 
     // Backup: plain JSON text you save wherever you like (poster images are not included).
@@ -115,55 +193,85 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     .put("addedAt", t.addedAt)
                     .put("seasonEpisodes", t.seasonEpisodes)
                     .put("timesWatched", t.timesWatched)
+                    .put("sortOrder", t.sortOrder)
                     .put("history", history)
             )
         }
         JSONObject().put("app", "reelvault").put("version", 2).put("titles", arr).toString(2)
     }
 
+    // CSV: one row per title, for spreadsheets. Dates are yyyy-MM-dd (empty if never set).
+    suspend fun exportCsv(): String = withContext(Dispatchers.IO) {
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        fun day(ms: Long): String = if (ms > 0) fmt.format(java.util.Date(ms)) else ""
+        val sb = StringBuilder()
+        sb.append("name,type,status,rating,total_episodes,watched_episodes,times_watched,last_watched,added,notes\n")
+        dao.getAll().forEach { t ->
+            sb.append(
+                listOf(
+                    csvEscape(t.name),
+                    csvEscape(typeLabel(t.type)),
+                    csvEscape(statusLabel(t.status)),
+                    if (t.rating > 0) t.rating.toString() else "",
+                    t.totalEpisodes.toString(),
+                    t.watchedEpisodes.toString(),
+                    t.timesWatched.toString(),
+                    day(t.lastWatchedAt),
+                    day(t.addedAt),
+                    csvEscape(t.notes)
+                ).joinToString(",")
+            ).append("\n")
+        }
+        sb.toString()
+    }
+
     // Import adds titles that are not already there (same name + type). Returns how many were added.
     suspend fun importJson(text: String): Int = withContext(Dispatchers.IO) {
         val arr = JSONObject(text).getJSONArray("titles")
-        val known = dao.getAll().map { it.name.lowercase() + "|" + it.type }.toMutableSet()
-        val statuses = setOf(STATUS_WATCHING, STATUS_COMPLETED, STATUS_PLAN, STATUS_DROPPED)
-        var added = 0
-        for (i in 0 until arr.length()) {
-            val o = arr.getJSONObject(i)
-            val name = o.optString("name").trim()
-            if (name.isEmpty()) continue
-            val type = if (o.optString("type") == TYPE_MOVIE) TYPE_MOVIE else TYPE_SERIES
-            if (!known.add(name.lowercase() + "|" + type)) continue
-            val status = o.optString("status")
-            val newId = dao.upsert(
-                Title(
-                    name = name,
-                    type = type,
-                    totalEpisodes = o.optInt("totalEpisodes", 0).coerceAtLeast(0),
-                    watchedEpisodes = o.optInt("watchedEpisodes", 0).coerceAtLeast(0),
-                    rating = o.optInt("rating", 0).coerceIn(0, 10),
-                    status = if (status in statuses) status else STATUS_WATCHING,
-                    lastWatchedAt = o.optLong("lastWatchedAt", 0),
-                    notes = o.optString("notes"),
-                    addedAt = o.optLong("addedAt", System.currentTimeMillis()),
-                    seasonEpisodes = parseSeasons(o.optString("seasonEpisodes")).joinToString(","),
-                    timesWatched = o.optInt("timesWatched", 0).coerceAtLeast(0)
-                )
-            )
-            val history = o.optJSONArray("history")
-            if (history != null) {
-                for (j in 0 until history.length()) {
-                    val e = history.getJSONObject(j)
-                    dao.insertLog(
-                        WatchLog(
-                            titleId = newId,
-                            watchedAt = e.optLong("watchedAt", 0),
-                            label = e.optString("label")
-                        )
+        db.withTransaction {
+            val known = dao.getAll().map { it.name.lowercase() + "|" + it.type }.toMutableSet()
+            val statuses = setOf(STATUS_WATCHING, STATUS_COMPLETED, STATUS_PLAN, STATUS_DROPPED)
+            var nextOrder = dao.maxSortOrder()
+            var added = 0
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val name = o.optString("name").trim()
+                if (name.isEmpty()) continue
+                val type = if (o.optString("type") == TYPE_MOVIE) TYPE_MOVIE else TYPE_SERIES
+                if (!known.add(name.lowercase() + "|" + type)) continue
+                val status = o.optString("status")
+                val newId = dao.upsert(
+                    Title(
+                        name = name,
+                        type = type,
+                        totalEpisodes = o.optInt("totalEpisodes", 0).coerceAtLeast(0),
+                        watchedEpisodes = o.optInt("watchedEpisodes", 0).coerceAtLeast(0),
+                        rating = o.optInt("rating", 0).coerceIn(0, 10),
+                        status = if (status in statuses) status else STATUS_WATCHING,
+                        lastWatchedAt = o.optLong("lastWatchedAt", 0),
+                        notes = o.optString("notes"),
+                        addedAt = o.optLong("addedAt", System.currentTimeMillis()),
+                        seasonEpisodes = parseSeasons(o.optString("seasonEpisodes")).joinToString(","),
+                        timesWatched = o.optInt("timesWatched", 0).coerceAtLeast(0),
+                        sortOrder = ++nextOrder
                     )
+                )
+                val history = o.optJSONArray("history")
+                if (history != null) {
+                    for (j in 0 until history.length()) {
+                        val e = history.getJSONObject(j)
+                        dao.insertLog(
+                            WatchLog(
+                                titleId = newId,
+                                watchedAt = e.optLong("watchedAt", 0),
+                                label = e.optString("label")
+                            )
+                        )
+                    }
                 }
+                added++
             }
-            added++
+            added
         }
-        added
     }
 }

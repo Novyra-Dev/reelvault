@@ -40,6 +40,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun SettingsScreen(
     onExport: suspend () -> String,
+    onExportCsv: suspend () -> String,
     onImport: suspend (String) -> Int,
     onDeleteAll: () -> Unit
 ) {
@@ -71,6 +72,26 @@ fun SettingsScreen(
                     "Backup saved."
                 } catch (e: Exception) {
                     "Export failed: ${e.message}"
+                }
+            }
+        }
+    }
+
+    val csvLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                message = try {
+                    val csv = onExportCsv()
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)?.use {
+                            it.write(csv.toByteArray(Charsets.UTF_8))
+                        }
+                    }
+                    "CSV saved."
+                } catch (e: Exception) {
+                    "CSV export failed: ${e.message}"
                 }
             }
         }
@@ -119,6 +140,10 @@ fun SettingsScreen(
             onClick = { exportLauncher.launch("reelvault-backup.json") },
             modifier = Modifier.fillMaxWidth()
         ) { Text("Export backup") }
+        OutlinedButton(
+            onClick = { csvLauncher.launch("reelvault-library.csv") },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Export as CSV (spreadsheet)") }
         OutlinedButton(
             onClick = { importLauncher.launch(arrayOf("*/*")) },
             modifier = Modifier.fillMaxWidth()

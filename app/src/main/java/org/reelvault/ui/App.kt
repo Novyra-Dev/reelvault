@@ -42,7 +42,13 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +70,7 @@ import org.reelvault.data.STATUS_WATCHING
 import org.reelvault.data.TYPE_MOVIE
 import org.reelvault.data.Title
 import org.reelvault.data.statusLabel
+import org.reelvault.data.inCustomOrder
 import org.reelvault.data.typeLabel
 
 @Composable
@@ -78,6 +85,18 @@ fun ReelvaultApp() {
     val logs by remember(openId) { vm.logsFor(openId ?: -1L) }
         .collectAsStateWithLifecycle(initialValue = emptyList())
 
+    val pending by vm.pendingDelete.collectAsStateWithLifecycle()
+    val snackbarState = remember { SnackbarHostState() }
+    LaunchedEffect(pending) {
+        val deleted = pending ?: return@LaunchedEffect
+        val result = snackbarState.showSnackbar(
+            message = "Deleted \"${deleted.title.name}\"",
+            actionLabel = "Undo",
+            duration = SnackbarDuration.Short
+        )
+        if (result == SnackbarResult.ActionPerformed) vm.undoDelete()
+    }
+
     BackHandler(enabled = openId != null) { openId = null }
 
     if (openId != null && (openId == 0L || existing != null)) {
@@ -91,6 +110,7 @@ fun ReelvaultApp() {
         )
     } else {
         Scaffold(
+            snackbarHost = { SnackbarHost(snackbarState) },
             bottomBar = {
                 NavigationBar {
                     NavigationBarItem(
@@ -119,6 +139,7 @@ fun ReelvaultApp() {
                     "STATS" -> StatsScreen(titles)
                     "SETTINGS" -> SettingsScreen(
                         onExport = { vm.exportJson() },
+                        onExportCsv = { vm.exportCsv() },
                         onImport = { vm.importJson(it) },
                         onDeleteAll = { vm.deleteAll() }
                     )
@@ -126,7 +147,8 @@ fun ReelvaultApp() {
                         titles = titles,
                         onOpen = { openId = it },
                         onAdd = { openId = 0L },
-                        onQuick = { vm.quickWatch(it) }
+                        onQuick = { vm.quickWatch(it) },
+                        onMove = { t, d -> vm.moveInCustomOrder(t, d) }
                     )
                 }
             }
@@ -146,7 +168,8 @@ private val SORTS = listOf(
     "RECENT" to "Recently watched",
     "RATING" to "Top rated",
     "NAME" to "A\u2013Z",
-    "ADDED" to "Newest added"
+    "ADDED" to "Newest added",
+    "CUSTOM" to "Custom order"
 )
 
 @Composable
@@ -154,24 +177,31 @@ fun HomeScreen(
     titles: List<Title>,
     onOpen: (Long) -> Unit,
     onAdd: () -> Unit,
-    onQuick: (Title) -> Unit
+    onQuick: (Title) -> Unit,
+    onMove: (Title, Int) -> Unit
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("ALL") }
 
     var sort by rememberSaveable { mutableStateOf("RECENT") }
+    val isCustom = sort == "CUSTOM"
     val shown = remember(titles, query, filter, sort) {
-        val comparator: Comparator<Title> = when (sort) {
-            "RATING" -> compareByDescending<Title> { it.rating }.thenByDescending { it.lastWatchedAt }
-            "NAME" -> compareBy<Title> { it.name.lowercase() }
-            "ADDED" -> compareByDescending<Title> { it.addedAt }
-            else -> compareByDescending<Title> { it.lastWatchedAt }.thenByDescending { it.addedAt }
+        if (isCustom) {
+            titles.inCustomOrder()
+        } else {
+            val comparator: Comparator<Title> = when (sort) {
+                "RATING" -> compareByDescending<Title> { it.rating }.thenByDescending { it.lastWatchedAt }
+                "NAME" -> compareBy<Title> { it.name.lowercase() }
+                "ADDED" -> compareByDescending<Title> { it.addedAt }
+                else -> compareByDescending<Title> { it.lastWatchedAt }.thenByDescending { it.addedAt }
+            }
+            val q = query.trim()
+            titles
+                .filter { (filter == "ALL" || it.status == filter) && it.name.contains(q, ignoreCase = true) }
+                .sortedWith(comparator)
         }
-        titles
-            .filter { (filter == "ALL" || it.status == filter) && it.name.contains(query.trim(), ignoreCase = true) }
-            .sortedWith(comparator)
     }
-    val completed = titles.count { it.status == STATUS_COMPLETED }
+    val completed = remember(titles) { titles.count { it.status == STATUS_COMPLETED } }
 
     Scaffold(
         floatingActionButton = {
@@ -244,6 +274,15 @@ fun HomeScreen(
                     }
                 }
             }
+            if (isCustom) {
+                item {
+                    Text(
+                        "Custom order: use Up and Down to reorder. Search and filters are paused in this view.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
             if (shown.isEmpty()) {
                 item {
                     Text(
@@ -255,14 +294,28 @@ fun HomeScreen(
                 }
             }
             items(shown, key = { it.id }) { t ->
-                TitleCard(t, onOpen = { onOpen(t.id) }, onQuick = { onQuick(t) })
+                TitleCard(
+                    t,
+                    onOpen = { onOpen(t.id) },
+                    onQuick = { onQuick(t) },
+                    showMove = isCustom,
+                    onMoveUp = { onMove(t, -1) },
+                    onMoveDown = { onMove(t, 1) }
+                )
             }
         }
     }
 }
 
 @Composable
-private fun TitleCard(t: Title, onOpen: () -> Unit, onQuick: () -> Unit) {
+private fun TitleCard(
+    t: Title,
+    onOpen: () -> Unit,
+    onQuick: () -> Unit,
+    showMove: Boolean = false,
+    onMoveUp: () -> Unit = {},
+    onMoveDown: () -> Unit = {}
+) {
     val isMovie = t.type == TYPE_MOVIE
     Card(
         onClick = onOpen,
@@ -323,6 +376,13 @@ private fun TitleCard(t: Title, onOpen: () -> Unit, onQuick: () -> Unit) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                }
+            }
+            if (showMove) {
+                Spacer(Modifier.width(4.dp))
+                Column {
+                    TextButton(onClick = onMoveUp) { Text("Up") }
+                    TextButton(onClick = onMoveDown) { Text("Down") }
                 }
             }
             if (t.status != STATUS_COMPLETED) {

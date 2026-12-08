@@ -29,7 +29,9 @@ data class Title(
     // path of the poster image inside the app's private storage
     @ColumnInfo(defaultValue = "''") val posterPath: String = "",
     // how many times you finished it
-    @ColumnInfo(defaultValue = "0") val timesWatched: Int = 0
+    @ColumnInfo(defaultValue = "0") val timesWatched: Int = 0,
+    // position in your custom order (lower = higher up)
+    @ColumnInfo(defaultValue = "0") val sortOrder: Long = 0
 )
 
 fun typeLabel(type: String): String = if (type == TYPE_MOVIE) "Movie" else "Series"
