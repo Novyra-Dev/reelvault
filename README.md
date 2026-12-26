@@ -1,6 +1,6 @@
 # Reelvault
 
-**A private, offline-first Android app to keep track of every movie and series you watch.**
+**A private, offline-first Android app to keep track of every movie, series, anime and game you watch or play.**
 
 No ads. No accounts. No tracking. Your library never leaves your phone.
 
@@ -8,7 +8,6 @@ No ads. No accounts. No tracking. Your library never leaves your phone.
 
 [![Build](https://github.com/Novyra-Dev/reelvault/actions/workflows/build.yml/badge.svg)](https://github.com/Novyra-Dev/reelvault/actions/workflows/build.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-English | [العربية](README.ar.md)
 
 ---
 
@@ -18,6 +17,8 @@ If you watch a lot, you lose track: which episode you stopped at, when you saw s
 
 ## Features
 
+- **Types**: Series, Anime (tracked by episodes and seasons like a series), Movie and Game (Playing, Finished, Backlog, with hours played and platform), Book (pages read out of total pages, + adds one page)
+- **Lists**: give a title one or more of your own lists (for example "family" or "travel") and filter the library by them
 - **Library** of movies and series, sorted by what you watched most recently
 - **Search**, **status filters** (Watching, Completed, Plan, Dropped) and **sorting** (recently watched, top rated, A-Z, newest added)
 - **Episode progress** with a progress bar and a one-tap button: **+** adds an episode (and stamps today's date), **tick** marks a movie as watched
@@ -65,12 +66,12 @@ To build locally you need JDK 17, the Android SDK (platform 34) and Gradle 8.9 (
 
 | Part | Choice |
 | --- | --- |
-| Language | Kotlin 1.9.24 |
-| UI | Jetpack Compose (BOM 2024.06.00) with Material 3 |
+| Language | Kotlin 2.0.21 |
+| UI | Jetpack Compose (BOM 2024.10.01) with Material 3 |
 | Database | Room 2.6.1 (with KSP) |
 | State | `AndroidViewModel` + Kotlin Flow |
 | Build | Android Gradle Plugin 8.5.2, Gradle 8.9, JDK 17 |
-| Min / target SDK | 26 / 34 |
+| Min / target SDK | 26 / 35 |
 | Package | `org.reelvault` |
 
 There is no dependency injection framework, no network library and no image-loading library on purpose. Posters are decoded with the Android framework.

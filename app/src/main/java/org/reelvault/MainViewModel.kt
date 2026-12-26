@@ -22,18 +22,24 @@ import org.reelvault.data.STATUS_COMPLETED
 import org.reelvault.data.STATUS_DROPPED
 import org.reelvault.data.STATUS_PLAN
 import org.reelvault.data.STATUS_WATCHING
+import org.reelvault.data.TYPE_ANIME
+import org.reelvault.data.TYPE_BOOK
+import org.reelvault.data.TYPE_GAME
 import org.reelvault.data.TYPE_MOVIE
+import org.reelvault.data.isSingleEntry
 import org.reelvault.data.TYPE_SERIES
 import org.reelvault.data.Title
 import org.reelvault.data.WatchLog
 import org.reelvault.data.csvEscape
+import org.reelvault.data.csvSafe
 import org.reelvault.data.deleteAllPosters
 import org.reelvault.data.deletePosterFile
 import org.reelvault.data.inCustomOrder
+import org.reelvault.data.joinTags
 import org.reelvault.data.moveTitle
 import org.reelvault.data.parseSeasons
 import org.reelvault.data.progressLabel
-import org.reelvault.data.statusLabel
+import org.reelvault.data.statusLabelFor
 import org.reelvault.data.typeLabel
 
 // A title you just deleted. It can be restored until the undo window closes.
@@ -134,11 +140,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // One tap: movie -> watched, series -> one more episode. Also stamps "watched now".
-    fun quickWatch(title: Title) {
+    fun quickWatch(title: Title, pages: Int = 1) {
         viewModelScope.launch {
             val now = System.currentTimeMillis()
-            val isMovie = title.type == TYPE_MOVIE
-            val next = if (isMovie) 1 else title.watchedEpisodes + 1
+            val isMovie = isSingleEntry(title.type)
+            // A book moves one page per tap; episodes and seasons move one at a time.
+            val next = when {
+                isMovie -> 1
+                title.type == TYPE_BOOK -> title.watchedEpisodes + pages
+                else -> title.watchedEpisodes + 1
+            }
             val capped = if (title.totalEpisodes > 0) minOf(next, title.totalEpisodes) else next
             val done = isMovie || (title.totalEpisodes in 1..capped)
             val updated = title.copy(
@@ -194,6 +205,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     .put("seasonEpisodes", t.seasonEpisodes)
                     .put("timesWatched", t.timesWatched)
                     .put("sortOrder", t.sortOrder)
+                    .put("hoursPlayed", t.hoursPlayed)
+                    .put("platform", t.platform)
+                    .put("tags", t.tags)
                     .put("history", history)
             )
         }
@@ -205,20 +219,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
         fun day(ms: Long): String = if (ms > 0) fmt.format(java.util.Date(ms)) else ""
         val sb = StringBuilder()
-        sb.append("name,type,status,rating,total_episodes,watched_episodes,times_watched,last_watched,added,notes\n")
+        sb.append("name,type,status,rating,total_episodes,watched_episodes,times_watched,last_watched,added,notes,hours_played,platform\n")
         dao.getAll().forEach { t ->
             sb.append(
                 listOf(
-                    csvEscape(t.name),
+                    csvEscape(csvSafe(t.name)),
                     csvEscape(typeLabel(t.type)),
-                    csvEscape(statusLabel(t.status)),
+                    csvEscape(statusLabelFor(t.type, t.status)),
                     if (t.rating > 0) t.rating.toString() else "",
                     t.totalEpisodes.toString(),
                     t.watchedEpisodes.toString(),
                     t.timesWatched.toString(),
                     day(t.lastWatchedAt),
                     day(t.addedAt),
-                    csvEscape(t.notes)
+                    csvEscape(csvSafe(t.notes)),
+                    t.hoursPlayed.toString(),
+                    csvEscape(csvSafe(t.platform))
                 ).joinToString(",")
             ).append("\n")
         }
@@ -237,7 +253,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val o = arr.getJSONObject(i)
                 val name = o.optString("name").trim()
                 if (name.isEmpty()) continue
-                val type = if (o.optString("type") == TYPE_MOVIE) TYPE_MOVIE else TYPE_SERIES
+                val rawType = o.optString("type")
+                val type = if (rawType in setOf(TYPE_MOVIE, TYPE_ANIME, TYPE_GAME, TYPE_BOOK)) rawType else TYPE_SERIES
                 if (!known.add(name.lowercase() + "|" + type)) continue
                 val status = o.optString("status")
                 val newId = dao.upsert(
@@ -253,7 +270,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         addedAt = o.optLong("addedAt", System.currentTimeMillis()),
                         seasonEpisodes = parseSeasons(o.optString("seasonEpisodes")).joinToString(","),
                         timesWatched = o.optInt("timesWatched", 0).coerceAtLeast(0),
-                        sortOrder = ++nextOrder
+                        sortOrder = ++nextOrder,
+                        hoursPlayed = o.optInt("hoursPlayed", 0).coerceIn(0, 100_000),
+                        platform = o.optString("platform").trim().take(30),
+                        tags = joinTags(o.optString("tags").split("|"))
                     )
                 )
                 val history = o.optJSONArray("history")

@@ -60,15 +60,21 @@ import org.reelvault.data.STATUS_COMPLETED
 import org.reelvault.data.STATUS_DROPPED
 import org.reelvault.data.STATUS_PLAN
 import org.reelvault.data.STATUS_WATCHING
+import org.reelvault.data.TYPE_ANIME
+import org.reelvault.data.TYPE_BOOK
+import org.reelvault.data.TYPE_GAME
 import org.reelvault.data.TYPE_MOVIE
 import org.reelvault.data.TYPE_SERIES
+import org.reelvault.data.isSingleEntry
 import org.reelvault.data.Title
 import org.reelvault.data.WatchLog
 import org.reelvault.data.deletePosterFile
+import org.reelvault.data.joinTags
 import org.reelvault.data.parseSeasons
+import org.reelvault.data.parseTags
 import org.reelvault.data.savePoster
 import org.reelvault.data.seasonPosition
-import org.reelvault.data.statusLabel
+import org.reelvault.data.statusLabelFor
 import org.reelvault.data.typeLabel
 
 private val STATUSES = listOf(STATUS_WATCHING, STATUS_COMPLETED, STATUS_PLAN, STATUS_DROPPED)
@@ -91,7 +97,7 @@ fun EditorScreen(
     var name by rememberSaveable(base.id) { mutableStateOf(base.name) }
     var type by rememberSaveable(base.id) { mutableStateOf(base.type) }
     var total by rememberSaveable(base.id) {
-        mutableStateOf(if (base.type == TYPE_SERIES && base.totalEpisodes > 0) base.totalEpisodes.toString() else "")
+        mutableStateOf(if (!isSingleEntry(base.type) && base.totalEpisodes > 0) base.totalEpisodes.toString() else "")
     }
     var watched by rememberSaveable(base.id) { mutableStateOf(base.watchedEpisodes.toString()) }
     var seasonText by rememberSaveable(base.id) { mutableStateOf(base.seasonEpisodes.replace(",", ", ")) }
@@ -101,12 +107,16 @@ fun EditorScreen(
     var status by rememberSaveable(base.id) { mutableStateOf(base.status) }
     var lastWatched by rememberSaveable(base.id) { mutableStateOf(base.lastWatchedAt) }
     var notes by rememberSaveable(base.id) { mutableStateOf(base.notes) }
+    var hours by rememberSaveable(base.id) { mutableStateOf(if (base.hoursPlayed > 0) base.hoursPlayed.toString() else "") }
+    var platform by rememberSaveable(base.id) { mutableStateOf(base.platform) }
+    var listsText by rememberSaveable(base.id) { mutableStateOf(parseTags(base.tags).joinToString(", ")) }
     var poster by rememberSaveable(base.id) { mutableStateOf(base.posterPath) }
 
     var showDate by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
 
-    val isMovie = type == TYPE_MOVIE
+    val isMovie = isSingleEntry(type)
+    val isBook = type == TYPE_BOOK
     val ratingInt = rating.roundToInt()
     val seasons = parseSeasons(seasonText)
     val hasSeasons = !isMovie && seasons.isNotEmpty()
@@ -186,12 +196,35 @@ fun EditorScreen(
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words)
             )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(TYPE_SERIES, TYPE_MOVIE).forEach { t ->
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState())
+            ) {
+                listOf(TYPE_SERIES, TYPE_ANIME, TYPE_MOVIE, TYPE_GAME, TYPE_BOOK).forEach { t ->
                     FilterChip(
                         selected = type == t,
                         onClick = { type = t },
                         label = { Text(typeLabel(t)) }
+                    )
+                }
+            }
+
+            if (type == TYPE_GAME) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = hours,
+                        onValueChange = { hours = it.filter(Char::isDigit).take(6) },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("Hours played") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                    )
+                    OutlinedTextField(
+                        value = platform,
+                        onValueChange = { platform = it.take(30) },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("Platform") },
+                        singleLine = true
                     )
                 }
             }
@@ -204,13 +237,13 @@ fun EditorScreen(
                     FilterChip(
                         selected = status == s,
                         onClick = { status = s },
-                        label = { Text(statusLabel(s)) }
+                        label = { Text(statusLabelFor(type, s)) }
                     )
                 }
             }
 
             if (!isMovie) {
-                OutlinedTextField(
+                if (!isBook) OutlinedTextField(
                     value = seasonText,
                     onValueChange = { s -> seasonText = s.filter { c -> c.isDigit() || c == ',' || c == ' ' }.take(80) },
                     modifier = Modifier.fillMaxWidth(),
@@ -249,7 +282,7 @@ fun EditorScreen(
                             value = watched,
                             onValueChange = { watched = it.filter(Char::isDigit).take(4) },
                             modifier = Modifier.weight(1f),
-                            label = { Text("Watched ep.") },
+                            label = { Text(if (isBook) "Pages read" else "Watched ep.") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                         )
@@ -257,7 +290,7 @@ fun EditorScreen(
                             value = total,
                             onValueChange = { total = it.filter(Char::isDigit).take(4) },
                             modifier = Modifier.weight(1f),
-                            label = { Text("Total ep.") },
+                            label = { Text(if (isBook) "Total pages" else "Total ep.") },
                             supportingText = { Text("Empty = unknown") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
@@ -293,6 +326,15 @@ fun EditorScreen(
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("Notes") },
                 minLines = 3
+            )
+
+            OutlinedTextField(
+                value = listsText,
+                onValueChange = { listsText = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Lists") },
+                supportingText = { Text("Separate with commas. Example: family, travel") },
+                singleLine = true
             )
 
             if (existing != null) {
@@ -347,7 +389,10 @@ fun EditorScreen(
                             notes = notes.trim(),
                             seasonEpisodes = seasonsNorm.joinToString(","),
                             posterPath = poster,
-                            timesWatched = if (finishedNow) base.timesWatched + 1 else base.timesWatched
+                            timesWatched = if (finishedNow) base.timesWatched + 1 else base.timesWatched,
+                            hoursPlayed = if (type == TYPE_GAME) hours.toIntOrNull()?.coerceIn(0, 100_000) ?: 0 else 0,
+                            tags = joinTags(listsText.split(",")),
+                            platform = if (type == TYPE_GAME) platform.trim() else ""
                         )
                     )
                 },

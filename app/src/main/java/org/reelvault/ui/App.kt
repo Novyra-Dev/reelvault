@@ -35,11 +35,15 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -60,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.shadow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import org.reelvault.MainViewModel
@@ -67,9 +72,15 @@ import org.reelvault.data.STATUS_COMPLETED
 import org.reelvault.data.STATUS_DROPPED
 import org.reelvault.data.STATUS_PLAN
 import org.reelvault.data.STATUS_WATCHING
+import org.reelvault.data.TYPE_ANIME
+import org.reelvault.data.parseTags
+import org.reelvault.data.TYPE_BOOK
+import org.reelvault.data.TYPE_GAME
 import org.reelvault.data.TYPE_MOVIE
+import org.reelvault.data.TYPE_SERIES
+import org.reelvault.data.isSingleEntry
 import org.reelvault.data.Title
-import org.reelvault.data.statusLabel
+import org.reelvault.data.statusLabelFor
 import org.reelvault.data.inCustomOrder
 import org.reelvault.data.typeLabel
 
@@ -147,7 +158,7 @@ fun ReelvaultApp() {
                         titles = titles,
                         onOpen = { openId = it },
                         onAdd = { openId = 0L },
-                        onQuick = { vm.quickWatch(it) },
+                        onQuick = { t, n -> vm.quickWatch(t, n) },
                         onMove = { t, d -> vm.moveInCustomOrder(t, d) }
                     )
                 }
@@ -177,15 +188,19 @@ fun HomeScreen(
     titles: List<Title>,
     onOpen: (Long) -> Unit,
     onAdd: () -> Unit,
-    onQuick: (Title) -> Unit,
+    onQuick: (Title, Int) -> Unit,
     onMove: (Title, Int) -> Unit
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("ALL") }
+    var typeFilter by rememberSaveable { mutableStateOf("ALL") }
+    var minRating by rememberSaveable { mutableStateOf(0) }
+    var listFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    val allLists = remember(titles) { titles.flatMap { parseTags(it.tags) }.distinct().sortedBy { it.lowercase() } }
 
     var sort by rememberSaveable { mutableStateOf("RECENT") }
     val isCustom = sort == "CUSTOM"
-    val shown = remember(titles, query, filter, sort) {
+    val shown = remember(titles, query, filter, typeFilter, minRating, sort, listFilter) {
         if (isCustom) {
             titles.inCustomOrder()
         } else {
@@ -197,7 +212,13 @@ fun HomeScreen(
             }
             val q = query.trim()
             titles
-                .filter { (filter == "ALL" || it.status == filter) && it.name.contains(q, ignoreCase = true) }
+                .filter {
+                    (filter == "ALL" || it.status == filter) &&
+                        (typeFilter == "ALL" || it.type == typeFilter) &&
+                        (listFilter == null || listFilter in parseTags(it.tags)) &&
+                        it.rating >= minRating &&
+                        (q.isEmpty() || it.name.contains(q, ignoreCase = true) || it.notes.contains(q, ignoreCase = true))
+                }
                 .sortedWith(comparator)
         }
     }
@@ -235,7 +256,7 @@ fun HomeScreen(
                     value = query,
                     onValueChange = { query = it },
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Search your titles") },
+                    placeholder = { Text("Search titles and notes") },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     singleLine = true
                 )
@@ -249,6 +270,60 @@ fun HomeScreen(
                         FilterChip(
                             selected = filter == key,
                             onClick = { filter = key },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+            }
+            if (allLists.isNotEmpty()) {
+                item {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Lists",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        allLists.forEach { name ->
+                            FilterChip(
+                                selected = listFilter == name,
+                                onClick = { listFilter = if (listFilter == name) null else name },
+                                label = { Text(name) }
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Type",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    listOf("ALL" to "All", TYPE_SERIES to "Series", TYPE_ANIME to "Anime", TYPE_MOVIE to "Movies", TYPE_GAME to "Games", TYPE_BOOK to "Books").forEach { (key, label) ->
+                        FilterChip(
+                            selected = typeFilter == key,
+                            onClick = { typeFilter = key },
+                            label = { Text(label) }
+                        )
+                    }
+                    Text(
+                        "Rating",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    listOf(0 to "Any", 5 to "5+", 7 to "7+", 8 to "8+").forEach { (value, label) ->
+                        FilterChip(
+                            selected = minRating == value,
+                            onClick = { minRating = value },
                             label = { Text(label) }
                         )
                     }
@@ -297,7 +372,8 @@ fun HomeScreen(
                 TitleCard(
                     t,
                     onOpen = { onOpen(t.id) },
-                    onQuick = { onQuick(t) },
+                    onQuick = { onQuick(t, 1) },
+                    onLongQuick = { if (t.type == TYPE_BOOK) onQuick(t, 10) else onOpen(t.id) },
                     showMove = isCustom,
                     onMoveUp = { onMove(t, -1) },
                     onMoveDown = { onMove(t, 1) }
@@ -307,31 +383,38 @@ fun HomeScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TitleCard(
     t: Title,
     onOpen: () -> Unit,
     onQuick: () -> Unit,
+    onLongQuick: () -> Unit,
     showMove: Boolean = false,
     onMoveUp: () -> Unit = {},
     onMoveDown: () -> Unit = {}
 ) {
-    val isMovie = t.type == TYPE_MOVIE
+    val isMovie = isSingleEntry(t.type)
+    // Share of the title done, when the total is known (episodes, pages, or a movie). -1 = no bar.
+    val fraction = if (t.totalEpisodes > 0) (t.watchedEpisodes.toFloat() / t.totalEpisodes).coerceIn(0f, 1f) else -1f
     Card(
         onClick = onOpen,
         modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Row(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (t.posterPath.isNotEmpty()) {
                 PosterImage(
                     t.posterPath,
-                    Modifier.width(64.dp).height(96.dp).clip(RoundedCornerShape(8.dp))
+                    Modifier.width(60.dp).height(90.dp)
+                        .shadow(4.dp, RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(8.dp))
                 )
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(14.dp))
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -341,11 +424,21 @@ private fun TitleCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    "${typeLabel(t.type)} \u00B7 ${statusLabel(t.status)}" +
+                    "${typeLabel(t.type)} \u00B7 ${statusLabelFor(t.type, t.status)}" +
+                        (if (t.type == TYPE_GAME && t.hoursPlayed > 0) " \u00B7 ${t.hoursPlayed} h" else "") +
+                        (if (t.type == TYPE_GAME && t.platform.isNotEmpty()) " \u00B7 ${t.platform}" else "") +
                         (if (t.timesWatched > 1) " \u00B7 seen ${t.timesWatched} times" else ""),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (fraction >= 0f) {
+                    LinearProgressIndicator(
+                        progress = { fraction },
+                        modifier = Modifier.fillMaxWidth().height(4.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
+                }
                 if (!isMovie) {
                     Text(
                         progressText(t),
@@ -387,10 +480,24 @@ private fun TitleCard(
             }
             if (t.status != STATUS_COMPLETED) {
                 Spacer(Modifier.width(12.dp))
-                FilledTonalIconButton(onClick = onQuick) {
+                // Tap: one step. Long press: ten pages for a book, or open the title to edit it.
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.secondaryContainer)
+                        .combinedClickable(onClick = onQuick, onLongClick = onLongQuick),
+                    contentAlignment = Alignment.Center
+                ) {
                     Icon(
                         if (isMovie) Icons.Default.Check else Icons.Default.Add,
-                        contentDescription = if (isMovie) "Mark as watched" else "Watched one more episode"
+                        contentDescription = when {
+                            t.type == TYPE_GAME -> "Mark as finished"
+                            t.type == TYPE_BOOK -> "Add one page, hold to add ten"
+                            isMovie -> "Mark as watched"
+                            else -> "Watched one more episode, hold to open"
+                        },
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer
                     )
                 }
             }

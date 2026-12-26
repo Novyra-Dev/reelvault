@@ -5,6 +5,24 @@ All notable changes to this project are documented here. The format is based on 
 ## [Unreleased]
 
 ### Changed
+- Title cards: softer corners, poster shadow, more spacing, and a thin progress bar when the total is known.
+
+### Fixed
+- Watched count above the total number of episodes in the seasons no longer shows a wrong season and episode; it shows the plain count.
+
+### Added
+- Long-press the + button: books get ten pages at once; other titles open for editing. A tap still adds one step.
+- Your own lists (for example "family" or "travel") on each title, set in the editor, with filter chips in the list. Database version 5 adds the column.
+- Books and novels: progress is pages read out of total pages. Status words: Reading, Finished, To read, Dropped. The + button adds one page. Stats show books finished and pages read. No database change needed.
+- Games: status words suit games (Playing, Finished, Backlog, Dropped), with hours played and platform fields. Stats show games and hours played.
+- Database version 4 adds the hours and platform columns (migration from 3 keeps your data).
+- Anime and Game types. Anime works like a series (episodes and seasons). A game is tracked as finished or not, with no episode controls.
+
+### Fixed
+- Poster photos taken on a phone are now shown upright (the camera's rotation is applied when the poster is saved).
+- CSV export: names and notes that start with = + - @ are stored as plain text, so spreadsheets do not run them as formulas.
+
+### Changed
 - Signed release APK published to GitHub Releases with a fixed key; builds install over old ones.
 
 ### Added
@@ -12,6 +30,24 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Changed
 - CI also runs on pull requests
+
+## [0.6.0] - 2026-12-09
+
+### Added
+- Home: filter by type (Series / Movies) and by minimum rating (5+, 7+, 8+)
+- Home: search also looks in notes
+- Stats: a bar chart of titles you watched in each of the last 12 months
+
+### Changed
+- Version code 8
+
+## [0.5.2] - 2026-12-09
+
+### Changed
+- Kotlin 2.0.21 with the Compose compiler plugin, Compose BOM 2024.10.01, AndroidX core 1.15.0, activity-compose 1.9.3, lifecycle 2.8.7
+- Target and compile SDK 35 (Android 15), as required for Play Store updates
+- Version code 7
+
 
 ## [0.5.0] - 2026-12-06
 
