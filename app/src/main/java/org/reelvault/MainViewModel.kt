@@ -4,6 +4,9 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.withTransaction
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -35,6 +38,8 @@ import org.reelvault.data.csvSafe
 import org.reelvault.data.deleteAllPosters
 import org.reelvault.data.deletePosterFile
 import org.reelvault.data.inCustomOrder
+import org.reelvault.data.readBackup
+import org.reelvault.data.writeBackup
 import org.reelvault.data.joinTags
 import org.reelvault.data.moveTitle
 import org.reelvault.data.parseSeasons
@@ -53,6 +58,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val titles: StateFlow<List<Title>> = dao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allLogs: Flow<List<WatchLog>> = dao.observeAllLogs()
 
     fun logsFor(titleId: Long): Flow<List<WatchLog>> = dao.observeLogs(titleId)
 
@@ -128,7 +135,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 dao.deleteAllLogs()
                 dao.deleteAll()
             }
-            withContext(Dispatchers.IO) { deleteAllPosters(getApplication()) }
+            withContext(Dispatchers.IO) {
+                deleteAllPosters(getApplication())
+                // Shared summary pictures show title names, so they go too.
+                File(getApplication<Application>().cacheDir, "share").deleteRecursively()
+            }
         }
     }
 
@@ -208,10 +219,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     .put("hoursPlayed", t.hoursPlayed)
                     .put("platform", t.platform)
                     .put("tags", t.tags)
+                    .put("poster", if (t.posterPath.isEmpty()) "" else File(t.posterPath).name)
                     .put("history", history)
             )
         }
-        JSONObject().put("app", "reelvault").put("version", 2).put("titles", arr).toString(2)
+        JSONObject().put("app", "reelvault").put("version", 3).put("titles", arr).toString(2)
+    }
+
+    // Full backup: the JSON plus the poster pictures, in one zip.
+    suspend fun exportBackup(out: OutputStream) = withContext(Dispatchers.IO) {
+        val posters = dao.getAll().filter { it.posterPath.isNotEmpty() }.map { File(it.posterPath) }
+        writeBackup(out, exportJson(), posters)
+    }
+
+    suspend fun importBackup(input: InputStream): Int = withContext(Dispatchers.IO) {
+        val temp = File(getApplication<Application>().cacheDir, "import")
+        temp.deleteRecursively()
+        try {
+            val backup = readBackup(input, temp)
+            importJson(backup.json, backup.posters)
+        } finally {
+            temp.deleteRecursively()
+        }
     }
 
     // CSV: one row per title, for spreadsheets. Dates are yyyy-MM-dd (empty if never set).
@@ -219,7 +248,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
         fun day(ms: Long): String = if (ms > 0) fmt.format(java.util.Date(ms)) else ""
         val sb = StringBuilder()
-        sb.append("name,type,status,rating,total_episodes,watched_episodes,times_watched,last_watched,added,notes,hours_played,platform\n")
+        sb.append("name,type,status,rating,total_episodes,watched_episodes,times_watched,last_watched,added,notes,hours_played,platform,lists\n")
         dao.getAll().forEach { t ->
             sb.append(
                 listOf(
@@ -234,7 +263,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     day(t.addedAt),
                     csvEscape(csvSafe(t.notes)),
                     t.hoursPlayed.toString(),
-                    csvEscape(csvSafe(t.platform))
+                    csvEscape(csvSafe(t.platform)),
+                    csvEscape(csvSafe(t.tags))
                 ).joinToString(",")
             ).append("\n")
         }
@@ -242,7 +272,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // Import adds titles that are not already there (same name + type). Returns how many were added.
-    suspend fun importJson(text: String): Int = withContext(Dispatchers.IO) {
+    private suspend fun importJson(text: String, posters: Map<String, File>): Int = withContext(Dispatchers.IO) {
         val arr = JSONObject(text).getJSONArray("titles")
         db.withTransaction {
             val known = dao.getAll().map { it.name.lowercase() + "|" + it.type }.toMutableSet()
@@ -257,9 +287,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val type = if (rawType in setOf(TYPE_MOVIE, TYPE_ANIME, TYPE_GAME, TYPE_BOOK)) rawType else TYPE_SERIES
                 if (!known.add(name.lowercase() + "|" + type)) continue
                 val status = o.optString("status")
+                val posterPath = posters[o.optString("poster")]?.let { source ->
+                    val dir = File(getApplication<Application>().filesDir, "posters").apply { mkdirs() }
+                    val target = File(dir, "p_${System.currentTimeMillis()}_$i.jpg")
+                    source.copyTo(target, overwrite = true)
+                    target.absolutePath
+                } ?: ""
                 val newId = dao.upsert(
                     Title(
                         name = name,
+                        posterPath = posterPath,
                         type = type,
                         totalEpisodes = o.optInt("totalEpisodes", 0).coerceAtLeast(0),
                         watchedEpisodes = o.optInt("watchedEpisodes", 0).coerceAtLeast(0),

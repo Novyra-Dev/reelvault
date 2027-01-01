@@ -3,7 +3,9 @@ package org.reelvault.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,6 +17,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -33,15 +36,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.io.InputStream
+import java.io.OutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsScreen(
-    onExport: suspend () -> String,
+    onExport: suspend (OutputStream) -> Unit,
     onExportCsv: suspend () -> String,
-    onImport: suspend (String) -> Int,
+    onImport: suspend (InputStream) -> Int,
     onDeleteAll: () -> Unit
 ) {
     val context = LocalContext.current
@@ -58,16 +63,15 @@ fun SettingsScreen(
     }
 
     val exportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
+        ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
         if (uri != null) {
             scope.launch {
                 message = try {
-                    val json = onExport()
                     withContext(Dispatchers.IO) {
-                        context.contentResolver.openOutputStream(uri)?.use {
-                            it.write(json.toByteArray(Charsets.UTF_8))
-                        }
+                        val out = context.contentResolver.openOutputStream(uri)
+                            ?: error("Could not open the file")
+                        out.use { onExport(it) }
                     }
                     "Backup saved."
                 } catch (e: Exception) {
@@ -103,12 +107,11 @@ fun SettingsScreen(
         if (uri != null) {
             scope.launch {
                 message = try {
-                    val text = withContext(Dispatchers.IO) {
-                        context.contentResolver.openInputStream(uri)?.use {
-                            it.readBytes().toString(Charsets.UTF_8)
-                        } ?: ""
+                    val added = withContext(Dispatchers.IO) {
+                        val input = context.contentResolver.openInputStream(uri)
+                            ?: error("Could not open the file")
+                        input.use { onImport(it) }
                     }
-                    val added = onImport(text)
                     "Imported $added new titles."
                 } catch (e: Exception) {
                     "Import failed: ${e.message}"
@@ -131,13 +134,28 @@ fun SettingsScreen(
             color = MaterialTheme.colorScheme.primary
         )
 
+        Text("Theme", style = MaterialTheme.typography.titleMedium)
+        val themes = LocalThemeControl.current
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            AppTheme.entries.forEach { option ->
+                FilterChip(
+                    selected = themes.current == option,
+                    onClick = { themes.select(option) },
+                    label = { Text(option.label) }
+                )
+            }
+        }
+
         Text("Backup", style = MaterialTheme.typography.titleMedium)
         Text(
-            "Your library lives only on this phone. A backup is a plain JSON file that you save wherever you want. Nothing is uploaded anywhere. Poster images are not included in the file.",
+            "Your library lives only on this phone. A backup is a zip file with your library and posters that you save wherever you want. Nothing is uploaded anywhere.",
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Button(
-            onClick = { exportLauncher.launch("reelvault-backup.json") },
+            onClick = { exportLauncher.launch("reelvault-backup.zip") },
             modifier = Modifier.fillMaxWidth()
         ) { Text("Export backup") }
         OutlinedButton(

@@ -62,6 +62,9 @@ jobs:
           } >> "$GITHUB_ENV"
           echo "Using the key from repository secrets"
 
+      - name: Run unit tests
+        run: gradle :app:testDebugUnitTest --stacktrace --console=plain
+
       - name: Build debug APK
         shell: bash
         run: |

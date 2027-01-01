@@ -16,6 +16,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import kotlinx.coroutines.flow.Flow
+import org.reelvault.data.WatchLog
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,7 +91,8 @@ private fun summarize(titles: List<Title>, now: Long): Summary {
 }
 
 @Composable
-fun StatsScreen(titles: List<Title>) {
+fun StatsScreen(titles: List<Title>, allLogs: Flow<List<WatchLog>>) {
+    val logs by allLogs.collectAsState(initial = emptyList())
     val s = remember(titles) { summarize(titles, System.currentTimeMillis()) }
 
     Column(
@@ -103,6 +108,7 @@ fun StatsScreen(titles: List<Title>) {
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.primary
         )
+        YearCard(titles, logs)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StatCard("Titles", "${s.titles}", Modifier.weight(1f))
             StatCard("Completed", "${s.completed}", Modifier.weight(1f))

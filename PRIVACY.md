@@ -36,7 +36,7 @@ None. There are no accounts, no analytics, no advertising, no crash reporting an
 
 ## Backups
 
-Android's automatic cloud backup is disabled for the app. The only backups are the JSON files you create yourself with **Settings > Export backup**. You decide where they are saved and who gets them. Poster images are not included in those files.
+Android's automatic cloud backup is disabled for the app. The only backups are the zip files you create yourself with **Settings > Export backup**. You decide where they are saved and who gets them. Those files include your poster images.
 
 ## Deleting your data
 

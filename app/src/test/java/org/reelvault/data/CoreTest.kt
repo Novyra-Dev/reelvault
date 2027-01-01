@@ -19,8 +19,8 @@ class CoreTest {
     }
 
     @Test
-    fun seasonPositionClampsPastTheEnd() {
-        assertEquals(Pair(2, 8), seasonPosition(50, listOf(10, 8)))
+    fun seasonPositionIsNullPastTheEnd() {
+        assertNull(seasonPosition(50, listOf(10, 8)))
     }
 
     @Test
@@ -53,6 +53,37 @@ class CoreTest {
         val list = listOf(t(1, 1), t(2, 2), t(3, 3))
         assertEquals(listOf(2L, 1L, 3L), moveTitle(list, 2, -1)!!.map { it.id })
         assertEquals(listOf(1L, 3L, 2L), moveTitle(list, 2, 1)!!.map { it.id })
+    }
+
+    @Test
+    fun yearSummaryCountsOnlyThatYear() {
+        val titles = listOf(
+            Title(id = 1, name = "Film", type = TYPE_MOVIE, rating = 9),
+            Title(id = 2, name = "Show", type = TYPE_SERIES)
+        )
+        val logs = listOf(
+            WatchLog(titleId = 1, watchedAt = 1_780_000_000_000, label = "Watched"),
+            WatchLog(titleId = 2, watchedAt = 1_780_000_000_000, label = "S1 E1"),
+            WatchLog(titleId = 2, watchedAt = 1_700_000_000_000, label = "S1 E2")
+        )
+        val s = summarizeYear(titles, logs, 2026, java.time.ZoneOffset.UTC)
+        assertEquals(2, s.titles)
+        assertEquals(1, s.episodes)
+        assertEquals(1, s.movies)
+        assertEquals(listOf("Film"), s.top.map { it.name })
+    }
+
+    @Test
+    fun backupKeepsJsonAndPosters() {
+        val dir = java.nio.file.Files.createTempDirectory("rv").toFile()
+        val poster = java.io.File(dir, "p_1.jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val out = java.io.ByteArrayOutputStream()
+        writeBackup(out, "{}", listOf(poster))
+        val read = readBackup(out.toByteArray().inputStream(), java.io.File(dir, "in"))
+        assertEquals("{}", read.json)
+        assertEquals(listOf<Byte>(1, 2, 3), read.posters.getValue("p_1.jpg").readBytes().toList())
+        assertEquals("{}", readBackup("{}".byteInputStream(), dir).json)
+        dir.deleteRecursively()
     }
 
     @Test

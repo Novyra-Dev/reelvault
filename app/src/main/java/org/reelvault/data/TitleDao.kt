@@ -40,6 +40,9 @@ interface TitleDao {
     @Query("SELECT * FROM watch_log")
     suspend fun getAllLogs(): List<WatchLog>
 
+    @Query("SELECT * FROM watch_log")
+    fun observeAllLogs(): Flow<List<WatchLog>>
+
     @Insert
     suspend fun insertLog(log: WatchLog)
 

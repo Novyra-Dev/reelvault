@@ -28,9 +28,13 @@ If you watch a lot, you lose track: which episode you stopped at, when you saw s
 - **Ratings** from 1 to 10, **watched date** picker, and free-text **notes**
 - **Posters** chosen from your own photos (stored privately inside the app, no permission needed)
 - **Stats**: totals, episodes watched, average rating, activity in the last 30 days, rating distribution, top rated
-- **Backup and restore** as a plain JSON file you control
+- **Backup and restore** as a zip file (library and posters) you control
 - **Delete all my data** button
-- Dark theme, English interface, works fully **offline**
+- **Home screen** with Continue watching, your lists and quick browsing
+- **Tonight**: a random pick from your plan or backlog
+- **Your 2026** summary you can share as a picture
+- **Themes**: Dark, Light, AMOLED black and Blue glass
+- English interface, works fully **offline**
 
 ## Privacy
 
@@ -135,12 +139,12 @@ Database upgrades use real Room migrations, so updating the app keeps your libra
 
 ## Backup format
 
-Export creates a JSON file like this:
+Export creates a zip file. Its `backup.json` looks like this:
 
 ```json
 {
   "app": "reelvault",
-  "version": 2,
+  "version": 3,
   "titles": [
     {
       "name": "Example Show",
@@ -162,12 +166,11 @@ Export creates a JSON file like this:
 }
 ```
 
-Import only adds titles that are not already in your library (same name and type). Poster images are not part of the backup.
+Import only adds titles that are not already in your library (same name and type). The backup is a zip holding `backup.json` and the posters. Older JSON backups can still be imported.
 
 ## Known limitations
 
 - No cloud sync, by design
-- Poster images are not included in backups
 - English interface only
 - No automated tests yet; the CI job currently checks that the project builds
 

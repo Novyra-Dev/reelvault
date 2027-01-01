@@ -4,6 +4,26 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.12.0] - 2027-01-01
+
+### Added
+- New home screen: greeting, Continue watching, Your lists, Browse and a floating bar.
+- "Tonight" button: a random pick from Plan / Backlog, with a type filter.
+- "Your 2026" summary card in Stats, which can be shared as a picture.
+- Themes: Dark, Light, AMOLED black and Blue glass.
+
+### Changed
+- Backups are now zip files that include posters. Older JSON backups can still be imported.
+- Smoother scrolling, the scroll position is remembered, and search stays on top in the library.
+- CSV export includes your lists.
+- CI runs the unit tests.
+
+### Fixed
+- "Delete all my data" also removes the shared summary picture.
+- A unit test that no longer matched the season progress rule.
+
+## [0.11.0 and earlier]
+
 ### Changed
 - Title cards: softer corners, poster shadow, more spacing, and a thin progress bar when the total is known.
 

@@ -25,8 +25,6 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
@@ -54,6 +52,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -91,11 +94,24 @@ fun ReelvaultApp() {
 
     // null = no editor, 0 = adding a new title, other = editing that title id
     var openId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var page by rememberSaveable { mutableStateOf("LIBRARY") }
+    var page by rememberSaveable { mutableStateOf("HOME") }
+    var startType by rememberSaveable { mutableStateOf("ALL") }
+    var startList by rememberSaveable { mutableStateOf<String?>(null) }
+    var startSearch by rememberSaveable { mutableStateOf(false) }
+    var visit by rememberSaveable { mutableStateOf(0) }
+    fun goLibrary(type: String, list: String?, search: Boolean) {
+        startType = type
+        startList = list
+        startSearch = search
+        visit++
+        page = "LIBRARY"
+    }
     val existing = titles.find { it.id == openId }
     val logs by remember(openId) { vm.logsFor(openId ?: -1L) }
         .collectAsStateWithLifecycle(initialValue = emptyList())
 
+    // Remembers scroll position and filters of each page while you are elsewhere.
+    val pages = rememberSaveableStateHolder()
     val pending by vm.pendingDelete.collectAsStateWithLifecycle()
     val snackbarState = remember { SnackbarHostState() }
     LaunchedEffect(pending) {
@@ -108,6 +124,7 @@ fun ReelvaultApp() {
         if (result == SnackbarResult.ActionPerformed) vm.undoDelete()
     }
 
+    BackHandler(enabled = openId == null && page != "HOME") { page = "HOME" }
     BackHandler(enabled = openId != null) { openId = null }
 
     if (openId != null && (openId == 0L || existing != null)) {
@@ -123,44 +140,54 @@ fun ReelvaultApp() {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarState) },
             bottomBar = {
-                NavigationBar {
-                    NavigationBarItem(
-                        selected = page == "LIBRARY",
-                        onClick = { page = "LIBRARY" },
-                        icon = { Icon(Icons.Default.Home, contentDescription = null) },
-                        label = { Text("Library") }
-                    )
-                    NavigationBarItem(
-                        selected = page == "STATS",
-                        onClick = { page = "STATS" },
-                        icon = { Icon(Icons.Default.Star, contentDescription = null) },
-                        label = { Text("Stats") }
-                    )
-                    NavigationBarItem(
-                        selected = page == "SETTINGS",
-                        onClick = { page = "SETTINGS" },
-                        icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                        label = { Text("Settings") }
-                    )
-                }
+                FloatingBar(
+                    titles,
+                    onHome = { page = "HOME" },
+                    onOpen = { openId = it },
+                    onSearch = { goLibrary("ALL", null, true) }
+                )
             }
         ) { pad ->
-            Box(modifier = Modifier.padding(pad).fillMaxSize()) {
+            val bottom = pad.calculateBottomPadding()
+            // Home and Library scroll behind the floating bar; the other pages stop above it.
+            val behindBar = page == "HOME" || page == "LIBRARY"
+            Box(
+                modifier = Modifier
+                    .padding(top = pad.calculateTopPadding(), bottom = if (behindBar) 0.dp else bottom)
+                    .fillMaxSize()
+            ) {
+                CompositionLocalProvider(LocalBottomSpace provides bottom) {
+                    pages.SaveableStateProvider(if (page == "LIBRARY") "LIBRARY$visit" else page) {
                 when (page) {
-                    "STATS" -> StatsScreen(titles)
+                    "STATS" -> StatsScreen(titles, vm.allLogs)
                     "SETTINGS" -> SettingsScreen(
-                        onExport = { vm.exportJson() },
+                        onExport = { vm.exportBackup(it) },
                         onExportCsv = { vm.exportCsv() },
-                        onImport = { vm.importJson(it) },
+                        onImport = { vm.importBackup(it) },
                         onDeleteAll = { vm.deleteAll() }
                     )
+                    "LIBRARY" -> {
+                        LibraryScreen(
+                            titles = titles,
+                            onOpen = { openId = it },
+                            onAdd = { openId = 0L },
+                            onQuick = { t, n -> vm.quickWatch(t, n) },
+                            onMove = { t, d -> vm.moveInCustomOrder(t, d) },
+                            initialType = startType,
+                            initialList = startList,
+                            focusSearch = startSearch
+                        )
+                    }
                     else -> HomeScreen(
                         titles = titles,
                         onOpen = { openId = it },
                         onAdd = { openId = 0L },
-                        onQuick = { t, n -> vm.quickWatch(t, n) },
-                        onMove = { t, d -> vm.moveInCustomOrder(t, d) }
+                        onLibrary = { type, list -> goLibrary(type, list, false) },
+                        onStats = { page = "STATS" },
+                        onSettings = { page = "SETTINGS" }
                     )
+                }
+                    }
                 }
             }
         }
@@ -184,18 +211,29 @@ private val SORTS = listOf(
 )
 
 @Composable
-fun HomeScreen(
+fun LibraryScreen(
     titles: List<Title>,
     onOpen: (Long) -> Unit,
     onAdd: () -> Unit,
     onQuick: (Title, Int) -> Unit,
-    onMove: (Title, Int) -> Unit
+    onMove: (Title, Int) -> Unit,
+    initialType: String,
+    initialList: String?,
+    focusSearch: Boolean
 ) {
+    val searchFocus = remember { FocusRequester() }
+    var focused by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (focusSearch && !focused) {
+            focused = true
+            searchFocus.requestFocus()
+        }
+    }
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("ALL") }
-    var typeFilter by rememberSaveable { mutableStateOf("ALL") }
+    var typeFilter by rememberSaveable { mutableStateOf(initialType) }
     var minRating by rememberSaveable { mutableStateOf(0) }
-    var listFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var listFilter by rememberSaveable { mutableStateOf(initialList) }
     val allLists = remember(titles) { titles.flatMap { parseTags(it.tags) }.distinct().sortedBy { it.lowercase() } }
 
     var sort by rememberSaveable { mutableStateOf("RECENT") }
@@ -224,16 +262,27 @@ fun HomeScreen(
     }
     val completed = remember(titles) { titles.count { it.status == STATUS_COMPLETED } }
 
+    val bottomSpace = LocalBottomSpace.current
     Scaffold(
+        contentWindowInsets = WindowInsets(0),
         floatingActionButton = {
-            FloatingActionButton(onClick = onAdd) {
+            FloatingActionButton(onClick = onAdd, modifier = Modifier.padding(bottom = bottomSpace)) {
                 Icon(Icons.Default.Add, contentDescription = "Add title")
             }
         }
     ) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize()) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).focusRequester(searchFocus),
+                    placeholder = { Text("Search titles and notes") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    singleLine = true
+                )
         LazyColumn(
-            modifier = Modifier.padding(pad).fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 88.dp + bottomSpace),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -250,16 +299,6 @@ fun HomeScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-            }
-            item {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Search titles and notes") },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    singleLine = true
-                )
             }
             item {
                 Row(
@@ -379,6 +418,7 @@ fun HomeScreen(
                     onMoveDown = { onMove(t, 1) }
                 )
             }
+        }
         }
     }
 }

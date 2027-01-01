@@ -29,6 +29,16 @@ private val posterCache: LruCache<String, ImageBitmap> by lazy {
     }
 }
 
+// Posters are shown small, so decode them at a reduced size to keep scrolling light.
+private fun decodeSmall(path: String): ImageBitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    var sample = 1
+    while (bounds.outWidth / sample > 360) sample *= 2
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    return BitmapFactory.decodeFile(path, options)?.asImageBitmap()
+}
+
 @Composable
 fun PosterImage(path: String, modifier: Modifier) {
     val bitmap by produceState<ImageBitmap?>(
@@ -39,7 +49,7 @@ fun PosterImage(path: String, modifier: Modifier) {
             null
         } else {
             posterCache[path] ?: withContext(Dispatchers.IO) {
-                BitmapFactory.decodeFile(path)?.asImageBitmap()
+                decodeSmall(path)
             }?.also { posterCache.put(path, it) }
         }
     }
